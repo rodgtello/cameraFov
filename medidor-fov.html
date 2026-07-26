@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07090c">
+<title>Medidor de FOV — ángulo de visión de pantallas</title>
+<style>
+  :root{
+    --ink:#07090c;
+    --ink2:#0d1218;
+    --line:#1b232d;
+    --amber:#ffb03a;
+    --amber-dim:#7d5a20;
+    --sight:#5fd7dd;
+    --paper:#c9d3dc;
+    --muted:#687887;
+    --mono: ui-monospace, "SF Mono", "Roboto Mono", "DejaVu Sans Mono", monospace;
+    --cond: "Roboto Condensed", "Helvetica Neue", system-ui, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--ink);color:var(--paper);
+    font-family:var(--cond);-webkit-text-size-adjust:100%}
+  body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  .wrap{max-width:560px;margin:0 auto;padding:10px 12px 40px}
+
+  header{display:flex;align-items:baseline;gap:10px;padding:4px 2px 10px}
+  h1{font-size:13px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;margin:0;color:var(--amber)}
+  header span{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+
+  .stage{position:relative;width:100%;aspect-ratio:4/3;background:#000;
+    border:1px solid var(--line);overflow:hidden;touch-action:none}
+  video{width:100%;height:100%;display:block;object-fit:fill;background:#000}
+  canvas{position:absolute;inset:0;width:100%;height:100%}
+  .fallback{position:absolute;inset:0;display:none;place-content:center;padding:24px;
+    text-align:center;font-size:14px;line-height:1.5;color:var(--muted)}
+  .fallback b{color:var(--amber);font-weight:600}
+  .stage.nocam .fallback{display:grid}
+
+  /* lectura principal */
+  .readout{display:flex;align-items:flex-end;gap:12px;padding:14px 2px 6px}
+  .big{font-family:var(--mono);font-size:56px;line-height:.9;color:var(--amber);
+    font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .big sup{font-size:20px;vertical-align:top;line-height:1}
+  .verdictxt{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding-bottom:6px}
+
+  /* regla de referencia SMPTE / THX */
+  .scale{position:relative;height:34px;margin:2px 2px 16px;border-top:1px solid var(--line)}
+  .scale i{position:absolute;top:0;width:1px;height:7px;background:var(--line)}
+  .scale i.key{background:var(--amber-dim);height:11px}
+  .scale label{position:absolute;top:13px;transform:translateX(-50%);font-size:10px;
+    letter-spacing:.08em;color:var(--muted);white-space:nowrap}
+  .scale .mark{position:absolute;top:-5px;width:2px;height:16px;background:var(--amber);
+    box-shadow:0 0 8px rgba(255,176,58,.7);transform:translateX(-1px)}
+
+  .row{display:flex;gap:8px;margin-bottom:8px}
+  button{flex:1;appearance:none;background:var(--ink2);color:var(--paper);
+    border:1px solid var(--line);padding:11px 8px;font-family:var(--cond);
+    font-size:12px;letter-spacing:.12em;text-transform:uppercase;cursor:pointer}
+  button:active{background:#151d26}
+  button.on{border-color:var(--amber);color:var(--amber)}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--sight);outline-offset:2px}
+
+  .field{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+  .field label{flex:1;font-size:12px;letter-spacing:.06em;color:var(--paper)}
+  .field small{display:block;color:var(--muted);letter-spacing:0;font-size:11px}
+  input,select{background:#000;color:var(--amber);border:1px solid var(--line);
+    padding:8px 10px;font-family:var(--mono);font-size:15px;width:96px;text-align:right}
+  select{width:auto;max-width:52%;font-size:12px;text-align:left;color:var(--paper)}
+
+  details{border-top:1px solid var(--line);padding:2px 0}
+  summary{padding:11px 2px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--muted);cursor:pointer;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"+ ";color:var(--amber)}
+  details[open] summary::before{content:"– "}
+  details .body{padding:0 2px 14px;font-size:13px;line-height:1.55;color:var(--paper)}
+  details .body p{margin:0 0 10px}
+  details .body ol{margin:0 0 10px;padding-left:20px}
+  details .body li{margin-bottom:6px}
+  .hint{color:var(--muted);font-size:12px;line-height:1.5}
+  .out{font-family:var(--mono);color:var(--amber);font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Medidor de FOV</h1>
+    <span>ángulo horizontal</span>
+  </header>
+
+  <div class="stage" id="stage">
+    <video id="vid" playsinline muted autoplay></video>
+    <canvas id="cv"></canvas>
+    <div class="fallback" id="fb">
+      <div><b>Cámara no disponible.</b><br>El navegador solo abre la cámara en páginas
+      seguras. Abre este archivo por <b>https</b> (por ejemplo subiéndolo a GitHub Pages
+      o Netlify Drop) o dale permiso de cámara al sitio.</div>
+    </div>
+  </div>
+
+  <div class="readout">
+    <div class="big" id="deg">—<sup>°</sup></div>
+    <div class="verdictxt" id="verdict"></div>
+  </div>
+
+  <div class="scale" id="scale"></div>
+
+  <div class="row">
+    <button id="freeze">Congelar</button>
+    <button id="reset">Centrar miras</button>
+  </div>
+
+  <div class="field">
+    <label for="fov">FOV de la cámara
+      <small>ángulo horizontal del encuadre completo</small></label>
+    <input id="fov" type="number" step="0.1" min="5" max="170" value="66" inputmode="decimal">
+  </div>
+
+  <div class="field" id="camrow" style="display:none">
+    <label for="cam">Cámara</label>
+    <select id="cam"></select>
+  </div>
+
+  <details>
+    <summary>Calibrar</summary>
+    <div class="body">
+      <p class="hint">Pega dos marcas en una pared, separadas una distancia conocida.
+      Ponte de frente y centrado, mide tu distancia a la pared, arrastra las miras
+      hasta las marcas y aplica.</p>
+      <div class="field">
+        <label for="sep">Separación de las marcas <small>cm</small></label>
+        <input id="sep" type="number" step="0.1" min="1" value="100" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="dist">Tu distancia a la pared <small>cm</small></label>
+        <input id="dist" type="number" step="0.1" min="10" value="200" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label>Ángulo de referencia</label>
+        <span class="out" id="refang">—</span>
+      </div>
+      <div class="row"><button id="cal">Aplicar calibración</button></div>
+      <p class="hint">Repite la calibración para cada lente (gran angular, ultra gran
+      angular) y no uses el zoom: cambia el FOV y anula la calibración.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Comprobar con el ancho de pantalla</summary>
+    <div class="body">
+      <div class="field">
+        <label for="scr">Ancho de la imagen <small>cm</small></label>
+        <input id="scr" type="number" step="1" min="10" value="140" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label>Distancia que implica la medición</label>
+        <span class="out" id="impl">—</span>
+      </div>
+      <p class="hint">Si esa distancia coincide con la real desde tu asiento, la
+      calibración es buena. Solo vale si estás centrado frente a la pantalla.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Cómo se usa</summary>
+    <div class="body">
+      <ol>
+        <li>Calibra una vez con las marcas en la pared.</li>
+        <li>Siéntate en tu butaca y sostén el teléfono a la altura de los ojos,
+        apuntando al centro de la pantalla y lo más nivelado posible.</li>
+        <li>Arrastra la mira <b>A</b> al borde izquierdo de la imagen proyectada y la
+        <b>B</b> al derecho. Congela si te cuesta afinar.</li>
+        <li>Lee el ángulo en grandes.</li>
+      </ol>
+      <p>La escala superpuesta no es lineal a propósito: un grado ocupa más píxeles en
+      el centro del encuadre que en los bordes. Las marcas siguen
+      x = tan(ángulo), que es como proyecta cualquier lente rectilíneo.</p>
+      <p class="hint">Referencias: SMPTE recomienda 30° o más; THX pide 36° mínimo en
+      la última fila; el rango que suele considerarse óptimo va de 45° a 50°.
+      Ojo con los ultra gran angular: la distorsión de barril mete error en los bordes,
+      así que mejor calibra y mide con el lente principal.</p>
+    </div>
+  </details>
+
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var RAD = Math.PI/180, DEG = 180/Math.PI;
+
+  var vid = document.getElementById('vid');
+  var cv  = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var stage = document.getElementById('stage');
+  var degEl = document.getElementById('deg');
+  var verdictEl = document.getElementById('verdict');
+  var fovEl = document.getElementById('fov');
+  var camRow = document.getElementById('camrow');
+  var camSel = document.getElementById('cam');
+
+  var A = 0.25, B = 0.75;      // posición de las miras, fracción del ancho
+  var fov = 66;                // FOV horizontal en grados
+  var dragging = null, dpr = 1;
+
+  /* ---------- geometría ---------- */
+  function t2(){ return Math.tan(fov/2*RAD); }
+  function angleOf(frac){ return Math.atan((2*frac-1)*t2())*DEG; }   // grados desde el eje
+  function fracOf(ang){ return 0.5 + 0.5*Math.tan(ang*RAD)/t2(); }
+  function measured(){ return Math.abs(angleOf(B)-angleOf(A)); }
+
+  // resuelve el FOV que hace que las miras midan "target" grados
+  function solveFov(target){
+    var ua = 2*A-1, ub = 2*B-1;
+    var f = function(t){ return Math.abs(Math.atan(ub*t)-Math.atan(ua*t))*DEG; };
+    var lo = 0.005, hi = 30;                 // tan(fov/2): de ~0.6° a ~177°
+    if (f(hi) < target) return null;
+    for (var i=0;i<80;i++){
+      var mid = (lo+hi)/2;
+      if (f(mid) < target) lo = mid; else hi = mid;
+    }
+    return 2*Math.atan((lo+hi)/2)*DEG;
+  }
+
+  /* ---------- dibujo ---------- */
+  function resize(){
+    dpr = Math.min(window.devicePixelRatio||1, 2);
+    cv.width  = Math.round(cv.clientWidth*dpr);
+    cv.height = Math.round(cv.clientHeight*dpr);
+    draw();
+  }
+
+  function draw(){
+    var w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,w,h);
+
+    var xa = A*w, xb = B*w;
+
+    // zona medida
+    ctx.fillStyle = 'rgba(95,215,221,.08)';
+    ctx.fillRect(Math.min(xa,xb),0,Math.abs(xb-xa),h);
+
+    // eje óptico
+    ctx.strokeStyle = 'rgba(255,176,58,.35)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3,5]);
+    ctx.beginPath(); ctx.moveTo(w/2,0); ctx.lineTo(w/2,h); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // regla de grados (no lineal)
+    var base = h-6, step = 5, half = fov/2;
+    ctx.fillStyle = 'rgba(0,0,0,.55)';
+    ctx.fillRect(0,h-34,w,34);
+    ctx.font = '11px ui-monospace, "Roboto Mono", monospace';
+    ctx.textAlign = 'center';
+    for (var a = -Math.floor(half/step)*step; a <= half; a += step){
+      var x = fracOf(a)*w;
+      if (x < 6 || x > w-6) continue;
+      var major = (Math.round(a) % 10 === 0);
+      ctx.strokeStyle = major ? 'rgba(255,176,58,.9)' : 'rgba(255,176,58,.45)';
+      ctx.lineWidth = major ? 1.4 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x, base);
+      ctx.lineTo(x, base - (major ? 13 : 7));
+      ctx.stroke();
+      if (major && Math.abs(a) > 0.1){
+        ctx.fillStyle = 'rgba(255,176,58,.85)';
+        ctx.fillText(String(Math.abs(Math.round(a))), x, base-17);
+      }
+    }
+
+    // miras
+    drawSight(xa, 'A', h);
+    drawSight(xb, 'B', h);
+  }
+
+  function drawSight(x, tag, h){
+    ctx.strokeStyle = '#5fd7dd';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,h-34); ctx.stroke();
+
+    var cy = h*0.5;
+    ctx.fillStyle = '#5fd7dd';
+    ctx.beginPath();
+    ctx.moveTo(x, cy-11); ctx.lineTo(x+9, cy); ctx.lineTo(x, cy+11); ctx.lineTo(x-9, cy);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#07090c';
+    ctx.font = '600 10px "Roboto Condensed", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(tag, x, cy+.5);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  /* ---------- lectura ---------- */
+  function refresh(){
+    var m = measured();
+    degEl.innerHTML = m.toFixed(1) + '<sup>°</sup>';
+    verdictEl.textContent = verdictFor(m);
+    document.getElementById('mark').style.left = pos(m) + '%';
+    var scr = parseFloat(document.getElementById('scr').value);
+    var impl = document.getElementById('impl');
+    if (scr > 0 && m > 0.5){
+      var d = (scr/2)/Math.tan(m/2*RAD);
+      impl.textContent = (d/100).toFixed(2) + ' m';
+    } else impl.textContent = '—';
+    draw();
+  }
+
+  function verdictFor(m){
+    if (m < 26) return 'por debajo de todo estándar';
+    if (m < 30) return 'cerca del mínimo SMPTE';
+    if (m < 36) return 'cumple SMPTE (30°)';
+    if (m < 45) return 'cumple THX (36°)';
+    if (m <= 50) return 'zona óptima 45–50°';
+    if (m <= 60) return 'muy inmersivo';
+    return 'primera fila, cuello incluido';
+  }
+
+  /* ---------- escala de referencia ---------- */
+  var SMIN = 20, SMAX = 70;
+  function pos(v){ return Math.max(0, Math.min(100, (v-SMIN)/(SMAX-SMIN)*100)); }
+  (function buildScale(){
+    var s = document.getElementById('scale'), html = '';
+    for (var v = SMIN; v <= SMAX; v += 5){
+      var key = (v===30||v===36||v===45||v===50);
+      html += '<i class="'+(key?'key':'')+'" style="left:'+pos(v)+'%"></i>';
+    }
+    html += '<label style="left:'+pos(30)+'%">SMPTE 30</label>';
+    html += '<label style="left:'+pos(36)+'%">THX 36</label>';
+    html += '<label style="left:'+pos(47.5)+'%">45–50</label>';
+    html += '<span class="mark" id="mark" style="left:0%"></span>';
+    s.innerHTML = html;
+  })();
+
+  /* ---------- arrastre ---------- */
+  function fracFromEvent(e){
+    var r = cv.getBoundingClientRect();
+    return Math.max(0.005, Math.min(0.995, (e.clientX - r.left)/r.width));
+  }
+  cv.addEventListener('pointerdown', function(e){
+    var f = fracFromEvent(e);
+    dragging = (Math.abs(f-A) <= Math.abs(f-B)) ? 'A' : 'B';
+    if (dragging === 'A') A = f; else B = f;
+    cv.setPointerCapture(e.pointerId);
+    refresh(); e.preventDefault();
+  });
+  cv.addEventListener('pointermove', function(e){
+    if (!dragging) return;
+    var f = fracFromEvent(e);
+    if (dragging === 'A') A = f; else B = f;
+    refresh(); e.preventDefault();
+  });
+  ['pointerup','pointercancel'].forEach(function(t){
+    cv.addEventListener(t, function(){ dragging = null; });
+  });
+
+  /* ---------- controles ---------- */
+  fovEl.addEventListener('input', function(){
+    var v = parseFloat(fovEl.value);
+    if (v > 1 && v < 179){ fov = v; refresh(); }
+  });
+
+  document.getElementById('reset').addEventListener('click', function(){
+    A = 0.25; B = 0.75; refresh();
+  });
+
+  var freezeBtn = document.getElementById('freeze');
+  freezeBtn.addEventListener('click', function(){
+    if (vid.paused){ vid.play(); freezeBtn.textContent = 'Congelar'; freezeBtn.classList.remove('on'); }
+    else { vid.pause(); freezeBtn.textContent = 'Reanudar'; freezeBtn.classList.add('on'); }
+  });
+
+  function refAngle(){
+    var s = parseFloat(document.getElementById('sep').value);
+    var d = parseFloat(document.getElementById('dist').value);
+    if (!(s > 0 && d > 0)) return null;
+    return 2*Math.atan(s/(2*d))*DEG;
+  }
+  function showRef(){
+    var a = refAngle();
+    document.getElementById('refang').textContent = a ? a.toFixed(2)+'°' : '—';
+  }
+  ['sep','dist'].forEach(function(id){
+    document.getElementById(id).addEventListener('input', showRef);
+  });
+  document.getElementById('scr').addEventListener('input', refresh);
+
+  document.getElementById('cal').addEventListener('click', function(){
+    var target = refAngle();
+    if (!target){ alert('Escribe la separación y la distancia.'); return; }
+    if (Math.abs(B-A) < 0.02){ alert('Separa las miras sobre las dos marcas antes de calibrar.'); return; }
+    var f = solveFov(target);
+    if (!f){ alert('Esas cifras no cuadran con ninguna lente. Revisa la separación y la distancia.'); return; }
+    fov = f; fovEl.value = f.toFixed(1);
+    refresh();
+  });
+
+  /* ---------- cámara ---------- */
+  var stream = null;
+  function stop(){ if (stream) stream.getTracks().forEach(function(t){ t.stop(); }); }
+
+  async function start(deviceId){
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      stage.classList.add('nocam'); return;
+    }
+    stop();
+    var c = { video: { width:{ideal:1920}, height:{ideal:1440} }, audio:false };
+    if (deviceId) c.video.deviceId = { exact: deviceId };
+    else c.video.facingMode = { ideal: 'environment' };
+    try{
+      stream = await navigator.mediaDevices.getUserMedia(c);
+      vid.srcObject = stream;
+      stage.classList.remove('nocam');
+      await listCams();
+    }catch(err){
+      stage.classList.add('nocam');
+    }
+  }
+
+  async function listCams(){
+    try{
+      var devs = await navigator.mediaDevices.enumerateDevices();
+      var cams = devs.filter(function(d){ return d.kind === 'videoinput'; });
+      if (cams.length < 2) return;
+      camSel.innerHTML = '';
+      cams.forEach(function(d,i){
+        var o = document.createElement('option');
+        o.value = d.deviceId;
+        o.textContent = d.label || ('Cámara ' + (i+1));
+        camSel.appendChild(o);
+      });
+      var cur = stream && stream.getVideoTracks()[0].getSettings().deviceId;
+      if (cur) camSel.value = cur;
+      camRow.style.display = 'flex';
+    }catch(e){}
+  }
+  camSel.addEventListener('change', function(){ start(camSel.value); });
+
+  vid.addEventListener('loadedmetadata', function(){
+    if (vid.videoWidth && vid.videoHeight){
+      stage.style.aspectRatio = vid.videoWidth + '/' + vid.videoHeight;
+    }
+    requestAnimationFrame(resize);
+  });
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function(){ setTimeout(resize, 300); });
+
+  showRef();
+  resize();
+  refresh();
+  start();
+})();
+</script>
+</body>
+</html>
